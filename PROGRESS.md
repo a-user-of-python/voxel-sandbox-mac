@@ -115,9 +115,19 @@ with bodies; sensor output not surfaced in UI; no audio.
 
 ## Build/CI status
 
+- v1.1 (CI run 48049747026 on the shipping commit): ALL GREEN, both
+  jobs. The new `smoke` job (ubuntu-24.04) built the app + driver and
+  the interactive smoke test passed all 7 assertions in CI
+  (ui_dark=23694 at frame 1; W moved the player 9.28 m). The `build`
+  job (macos-26) repeated the v1.0 gates: native suite, x86_64 .app
+  verified with file/lipo, x86_64 suite + shipped-binary `--selftest`
+  executed under Rosetta 2. Deliverable: `Voxel Sandbox Mac v1.1.zip`
+  (768,221 B), .app bundle version 1.1.0, Mach-O x86_64 verified in
+  the delivered zip.
 - Local (Linux sandbox): core suite 86/86; full app links; app runs
   headless under Xvfb and renders the starter scene (framebuffer
-  readback: 45% non-background pixels).
+  readback: 45% non-background pixels — scene only; UI visibility is
+  covered by the smoke gate above, not this metric).
 - CI (macOS, run 47983986924 on the shipping commit): ALL GREEN.
   Native test suite passes; SDL2 2.30.9 built for x86_64 (cached);
   `Voxel Sandbox.app` built for x86_64 and verified with file/lipo

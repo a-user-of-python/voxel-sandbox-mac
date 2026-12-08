@@ -1,0 +1,33 @@
+# Data-driven reaction table (prompt section 12).
+# Format: materialA|materialB|minTempK|maxTempK|rate|energy_kJ|outA|outB
+# When a voxel of A touches a voxel of B and its temperature is inside
+# [minTempK, maxTempK], each tick rolls rate*dt probability of reacting:
+# A becomes outA, B becomes outB ("-" = unchanged, "Air" = consumed),
+# and energy_kJ of heat is added (negative = absorbed). All entries are
+# ordinary published chemistry or clearly generic game materials; no
+# real-world weapon or explosive formulations are modelled.
+Sodium|Water|0|4000|0.9|260|Air|Steam
+Potassium|Water|0|4000|1.0|320|Air|Steam
+Calcium|Water|0|4000|0.25|120|Air|Hydrogen
+Quicklime|Water|0|4000|0.7|180|Slaked Lime|Steam
+Acid|Iron|0|4000|0.20|15|Air|Hydrogen
+Acid|Zinc|0|4000|0.30|20|Air|Hydrogen
+Acid|Limestone|0|4000|0.35|5|Air|Carbon Dioxide
+Acid|Copper|0|4000|0.03|2|Air|Air
+Hydrogen|Oxygen|750|4000|0.9|900|Water|Water
+Methane|Oxygen|750|4000|0.8|800|Carbon Dioxide|Water
+Carbon|Oxygen|900|4000|0.5|350|Carbon Dioxide|Air
+Iron|Steam|900|4000|0.10|40|Air|Hydrogen
+Steam|Carbon|1000|4000|0.15|30|Carbon Dioxide|Hydrogen
+Water|Molten Rock|0|4000|0.9|-120|Steam|Stone
+Water|Molten Iron|0|4000|0.9|-100|Steam|Iron
+Sodium|Chlorine|600|4000|0.6|300|Air|Air
+Magnesium|Oxygen|880|4000|0.7|700|Ash|Air
+Sulfur|Oxygen|700|4000|0.6|250|Air|Air
+Phosphorus|Oxygen|300|4000|0.9|800|Ash|Air
+Fuel|Oxygen|500|4000|0.5|500|Carbon Dioxide|Air
+Hydrogen|Chlorine|500|4000|0.5|200|Air|Air
+Calcium|Oxygen|800|4000|0.4|400|Quicklime|Air
+Zinc|Oxygen|800|4000|0.2|150|Ash|Air
+Copper|Oxygen|1100|4000|0.05|30|Ash|Air
+Aluminium|Oxygen|1200|4000|0.08|500|Ash|Air

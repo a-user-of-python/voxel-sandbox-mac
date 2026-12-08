@@ -1,0 +1,13 @@
+# Key bindings for Voxel Sandbox. Format: action=KeyName
+# KeyName is an SDL key name (see SDL_Keycode names, e.g. "W", "Space",
+# "Left Shift", "F3"). Lines starting with # are comments. Unknown lines
+# are ignored; missing actions keep their defaults.
+forward=W
+back=S
+left=A
+right=D
+jump=Space
+sprint=Left Shift
+fly=F
+place=MouseLeft
+remove=MouseRight

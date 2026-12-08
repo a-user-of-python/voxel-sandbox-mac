@@ -1,0 +1,95 @@
+name: Build and test (macOS x86_64)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          sw_vers
+          uname -m
+          clang --version
+
+      # ---- portable sim core: full test suite, native runner arch --------
+      - name: Build and run tests (native arch, same C code)
+        run: |
+          cmake -S . -B build-test -DVXS_BUILD_APP=OFF -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-test -j 4
+          cd build-test && ctest --output-on-failure
+
+      # ---- SDL2 for x86_64 (cached; keyed on the build script) -----------
+      - name: Cache SDL2 x86_64
+        id: sdl-cache
+        uses: actions/cache@v4
+        with:
+          path: .deps/sdl2-x86_64
+          key: sdl2-2.30.9-x86_64-${{ hashFiles('ci/build-sdl2.sh') }}
+
+      - name: Build SDL2 x86_64
+        run: |
+          echo "cache hit: ${{ steps.sdl-cache.outputs.cache-hit }}"
+          sh ci/build-sdl2.sh x86_64 "$PWD/.deps/sdl2-x86_64"
+
+      # ---- the deliverable: x86_64 .app ----------------------------------
+      - name: Build VoxelSandbox.app (x86_64)
+        run: |
+          cmake -S . -B build-mac \
+            -DCMAKE_OSX_ARCHITECTURES=x86_64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+            -DCMAKE_PREFIX_PATH="$PWD/.deps/sdl2-x86_64" \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-mac -j 4
+
+      - name: Verify the app is really x86_64
+        run: |
+          BIN="build-mac/Voxel Sandbox.app/Contents/MacOS/VoxelSandbox"
+          file "${BIN}"
+          lipo -info "${BIN}"
+          lipo -info "${BIN}" | grep -q "x86_64" || { echo "NOT x86_64"; exit 1; }
+          ls -la "build-mac/Voxel Sandbox.app/Contents/Resources/data"
+
+      # ---- x86_64 execution proof via Rosetta 2, when available ----------
+      - name: Build and run tests as x86_64 under Rosetta 2 (if present)
+        run: |
+          if arch -x86_64 /usr/bin/true 2>/dev/null; then
+            echo "Rosetta 2 available: building x86_64 test binary"
+            cmake -S . -B build-test-x86 -DVXS_BUILD_APP=OFF \
+              -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_BUILD_TYPE=Release
+            cmake --build build-test-x86 -j 4
+            file build-test-x86/vxs_tests
+            arch -x86_64 ./build-test-x86/vxs_tests
+            echo "x86_64 tests executed under Rosetta 2"
+          else
+            echo "Rosetta 2 NOT available on this runner image; x86_64 test execution skipped (compile+link gate still enforced above)."
+          fi
+
+      # ---- headless launch smoke test of the shipped binary --------------
+      - name: Self-test the shipped app binary (no window)
+        run: |
+          BIN="build-mac/Voxel Sandbox.app/Contents/MacOS/VoxelSandbox"
+          if arch -x86_64 /usr/bin/true 2>/dev/null; then
+            arch -x86_64 "${BIN}" --selftest
+          else
+            echo "Rosetta unavailable; --selftest of the x86_64 binary skipped."
+          fi
+
+      - name: Package the app
+        run: |
+          cd build-mac
+          ditto -c -k --sequesterRsrc --keepParent "Voxel Sandbox.app" "VoxelSandbox-x86_64.zip"
+          ls -la VoxelSandbox-x86_64.zip
+
+      - name: Upload the app artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VoxelSandbox-x86_64-app
+          path: build-mac/VoxelSandbox-x86_64.zip
+          if-no-files-found: error

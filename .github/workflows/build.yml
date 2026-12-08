@@ -50,7 +50,7 @@ jobs:
 
       - name: Verify the app is really x86_64
         run: |
-          BIN="build-mac/Voxel Sandbox.app/Contents/MacOS/VoxelSandbox"
+          BIN="build-mac/Voxel Sandbox.app/Contents/MacOS/Voxel Sandbox"
           file "${BIN}"
           lipo -info "${BIN}"
           lipo -info "${BIN}" | grep -q "x86_64" || { echo "NOT x86_64"; exit 1; }
@@ -74,7 +74,7 @@ jobs:
       # ---- headless launch smoke test of the shipped binary --------------
       - name: Self-test the shipped app binary (no window)
         run: |
-          BIN="build-mac/Voxel Sandbox.app/Contents/MacOS/VoxelSandbox"
+          BIN="build-mac/Voxel Sandbox.app/Contents/MacOS/Voxel Sandbox"
           if arch -x86_64 /usr/bin/true 2>/dev/null; then
             arch -x86_64 "${BIN}" --selftest
           else

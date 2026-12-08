@@ -1,0 +1,7 @@
+build/
+build-*/
+*.o
+*.app/
+.DS_Store
+saves/
+*.zip

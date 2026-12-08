@@ -173,6 +173,7 @@ int ui2d_init(void) {
     glEnableVertexAttribArray(2);
     glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, sizeof(UiVert),
                           (void *)(4 * sizeof(float)));
+    glBindVertexArray(0); /* leave no VAO bound: passes own their state */
     return 0;
 }
 
@@ -239,6 +240,24 @@ void ui2d_text(float x, float y, float scale, UiColor c, const char *fmt, ...) {
 
 void ui2d_flush(void) {
     if (g_nverts == 0) return;
+    /* This pass must be fully self-contained; v1.0's was not, twice:
+     *
+     * 1. Back-face culling. render_init() enables GL_CULL_FACE for the
+     *    voxel pass, and this shader's Y-flip (window coords -> NDC)
+     *    reverses triangle winding, so with culling on, every UI
+     *    triangle was classified as a back face and culled: the HUD,
+     *    help overlay and menus rendered NOTHING on any platform,
+     *    while the 3D scene (correct winding) drew fine.
+     * 2. Vertex attrib state. The pointers below used to be set once
+     *    in ui2d_init, but the 3D pass wrote its own attrib pointers
+     *    into whichever VAO was bound (this one), leaving the UI draw
+     *    reading foreign buffers — including a per-frame deleted VBO —
+     *    with the UI's vertex count: garbage on some drivers, a
+     *    segfault inside the GL driver on others. Re-specifying the
+     *    pointers against the UI VBO on every flush makes the draw
+     *    depend only on state this function sets itself. */
+    GLboolean cull_was = glIsEnabled(GL_CULL_FACE);
+    glDisable(GL_CULL_FACE);
     glDisable(GL_DEPTH_TEST);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -250,9 +269,19 @@ void ui2d_flush(void) {
     glUniform1i(glGetUniformLocation(g_prog, "uTex"), 0);
     glBindVertexArray(g_vao);
     glBindBuffer(GL_ARRAY_BUFFER, g_vbo);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(UiVert),
+                          (void *)0);
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(UiVert),
+                          (void *)(2 * sizeof(float)));
+    glEnableVertexAttribArray(2);
+    glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, sizeof(UiVert),
+                          (void *)(4 * sizeof(float)));
     glBufferSubData(GL_ARRAY_BUFFER, 0,
                     (GLsizeiptr)(g_nverts * sizeof(UiVert)), g_verts);
     glDrawArrays(GL_TRIANGLES, 0, g_nverts);
     glDisable(GL_BLEND);
     glEnable(GL_DEPTH_TEST);
+    if (cull_was) glEnable(GL_CULL_FACE);
 }

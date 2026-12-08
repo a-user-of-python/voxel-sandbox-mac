@@ -169,8 +169,16 @@ static int cell_blocks_player(Game *g, int x, int y, int z) {
     return m->state == MAT_SOLID || m->state == MAT_POWDER;
 }
 
+/* Player proportions (v1.1: scaled ~15% smaller than v1.0 at the
+ * user's request — height 1.70 -> 1.45 m, half-width 0.32 -> 0.27 m,
+ * eye height 1.55 -> 1.32 m (PLAYER_EYE below). Against the 0.5 m
+ * voxel grid the player is just under 3 voxels tall, sees over a
+ * 2-voxel (1.0 m) ledge from beside it, and the 7.6 m/s jump still
+ * clears ~1.5 m, so 1- and 2-voxel steps stay easy to mount. */
+#define PLAYER_EYE 1.32f
+
 static int player_collides(Game *g, Vec3 feet) {
-    const float hw = 0.32f, hgt = 1.7f;
+    const float hw = 0.27f, hgt = 1.45f;
     int x0 = coord_of_pos(feet.x - hw), x1 = coord_of_pos(feet.x + hw);
     int y0 = coord_of_pos(feet.y), y1 = coord_of_pos(feet.y + hgt);
     int z0 = coord_of_pos(feet.z - hw), z1 = coord_of_pos(feet.z + hw);
@@ -483,6 +491,69 @@ static const char *find_data_dir(char *buf, size_t n) {
     return buf;
 }
 
+/* ------------------------------------------------------------------ */
+/* interactive heartbeat (diagnostics; enabled by VXS_HEARTBEAT_FILE)  */
+/*                                                                     */
+/* When the env var names a file, the main loop appends one flushed    */
+/* line per stage (events/sim/render/ui) plus one state line per       */
+/* completed frame (stage=swap) carrying the player position, UI       */
+/* state and a framebuffer probe of the HUD area. A stall leaves the   */
+/* last stage line naming where the frame died, and the state lines    */
+/* let tools/smoke_driver.c drive the real loop with synthetic input   */
+/* and assert on observable responses. Zero cost when unset.           */
+
+static FILE *g_hb;
+
+static void hb_stage(long frame, const char *stage) {
+    if (!g_hb) return;
+    fprintf(g_hb, "frame=%ld stage=%s\n", frame, stage);
+    fflush(g_hb);
+}
+
+/* Count HUD-evidence pixels in the back buffer (call after the UI
+ * flush, before the swap): dark panel pixels in the top-left HUD
+ * region and near-white pixels at the crosshair. Both read 0 when the
+ * 2D pass draws nothing — the v1.0 defect this probe guards against. */
+static void hb_probe_ui(int draw_w, int draw_h, int win_w, int win_h,
+                        int *out_dark, int *out_white) {
+    *out_dark = *out_white = -1;
+    if (draw_w <= 0 || draw_h <= 0 || win_w <= 0 || win_h <= 0) return;
+    float sx = (float)draw_w / (float)win_w;
+    float sy = (float)draw_h / (float)win_h;
+    /* HUD panel region (window coords, y from top): x 16..336, y 14..96 */
+    int gx = (int)(16 * sx), gw = (int)(320 * sx);
+    int gh = (int)(82 * sy), gy = draw_h - (int)(96 * sy);
+    if (gx < 0) gx = 0;
+    if (gy < 0) gy = 0;
+    if (gx + gw > draw_w) gw = draw_w - gx;
+    if (gy + gh > draw_h) gh = draw_h - gy;
+    unsigned char *buf = malloc((size_t)gw * (size_t)gh * 3);
+    if (buf) {
+        int dark = 0;
+        glReadPixels(gx, gy, gw, gh, GL_RGB, GL_UNSIGNED_BYTE, buf);
+        for (int i = 0; i < gw * gh; i++) {
+            int r = buf[i * 3], gg = buf[i * 3 + 1], b = buf[i * 3 + 2];
+            if (r < 110 && gg < 120 && b < 135 && b > r) dark++;
+        }
+        free(buf);
+        *out_dark = dark;
+    }
+    /* crosshair: 36x36 window px around the centre */
+    int cw = (int)(36 * sx), ch = (int)(36 * sy);
+    int cx = draw_w / 2 - cw / 2, cy = draw_h / 2 - ch / 2;
+    buf = malloc((size_t)cw * (size_t)ch * 3);
+    if (buf) {
+        int white = 0;
+        glReadPixels(cx, cy, cw, ch, GL_RGB, GL_UNSIGNED_BYTE, buf);
+        for (int i = 0; i < cw * ch; i++) {
+            int r = buf[i * 3], gg = buf[i * 3 + 1], b = buf[i * 3 + 2];
+            if (r > 230 && gg > 230 && b > 230) white++;
+        }
+        free(buf);
+        *out_white = white;
+    }
+}
+
 int main(int argc, char **argv) {
     char data_dir[512];
     find_data_dir(data_dir, sizeof(data_dir));
@@ -518,6 +589,9 @@ int main(int argc, char **argv) {
         fprintf(stderr, "gl context: %s\n", SDL_GetError());
         return 1;
     }
+    /* defensive: make sure a Finder-launched bundle's window is raised
+     * and focused so the first keystrokes land in the game */
+    SDL_RaiseWindow(win);
     SDL_GL_SetSwapInterval(1);
 
     char err[256];
@@ -552,14 +626,20 @@ int main(int argc, char **argv) {
         }
     }
     settings_load(&a);
+    {
+        const char *hbp = getenv("VXS_HEARTBEAT_FILE");
+        if (hbp && hbp[0]) g_hb = fopen(hbp, "w");
+    }
     new_world(&a);
     a.help_open = 1; /* first launch shows help */
+    if (g_hb) { fprintf(g_hb, "boot ok\n"); fflush(g_hb); }
 
     Uint64 freq = SDL_GetPerformanceFrequency();
     Uint64 last = SDL_GetPerformanceCounter();
     double phys_acc = 0, sim_acc = 0;
     double stat_phys_ms = 0, stat_sim_ms = 0, stat_render_ms = 0;
     int frames = 0, fps = 0;
+    long frame_no = 0;
     double fps_timer = 0;
     float mx = 0, my = 0;
     int mdown = 0;
@@ -570,6 +650,7 @@ int main(int argc, char **argv) {
         last = now;
         if (frame_dt > 0.25) frame_dt = 0.25;
         frames++;
+        frame_no++;
         fps_timer += frame_dt;
         if (fps_timer >= 0.5) { fps = (int)(frames / fps_timer + 0.5); frames = 0; fps_timer = 0; }
 
@@ -617,7 +698,7 @@ int main(int argc, char **argv) {
                         a.captured = 1;
                     } else if (a.captured && !a.menu_open && !a.help_open &&
                                !a.diag_open) {
-                        Vec3 eye = v3_add(a.pos, v3(0, 1.55f, 0));
+                        Vec3 eye = v3_add(a.pos, v3(0, PLAYER_EYE, 0));
                         Vec3 dir = cam_forward(a.yaw, a.pitch);
                         if (a.possessed) {
                             Vec3 bf = quat_rotate(a.possessed->rot,
@@ -691,7 +772,7 @@ int main(int argc, char **argv) {
                             a.possessed = NULL;
                             diag_event("Exited vehicle");
                         } else {
-                            Vec3 eye = v3_add(a.pos, v3(0, 1.55f, 0));
+                            Vec3 eye = v3_add(a.pos, v3(0, PLAYER_EYE, 0));
                             Pick pk = pick_target(
                                 g, eye, cam_forward(a.yaw, a.pitch), 6.0f);
                             if (pk.is_body &&
@@ -709,12 +790,12 @@ int main(int argc, char **argv) {
                             }
                         }
                     } else if (k == SDLK_p) {
-                        Vec3 eye = v3_add(a.pos, v3(0, 1.55f, 0));
+                        Vec3 eye = v3_add(a.pos, v3(0, PLAYER_EYE, 0));
                         Pick pk = pick_target(
                             g, eye, cam_forward(a.yaw, a.pitch), 14.0f);
                         do_paint(&a, &pk);
                     } else if (k == SDLK_c) {
-                        Vec3 eye = v3_add(a.pos, v3(0, 1.55f, 0));
+                        Vec3 eye = v3_add(a.pos, v3(0, PLAYER_EYE, 0));
                         Pick pk = pick_target(
                             g, eye, cam_forward(a.yaw, a.pitch), 14.0f);
                         if (pk.is_body) {
@@ -731,7 +812,7 @@ int main(int argc, char **argv) {
                                                              a.yaw));
                         }
                     } else if (k == SDLK_DELETE) {
-                        Vec3 eye = v3_add(a.pos, v3(0, 1.55f, 0));
+                        Vec3 eye = v3_add(a.pos, v3(0, PLAYER_EYE, 0));
                         Pick pk = pick_target(
                             g, eye, cam_forward(a.yaw, a.pitch), 14.0f);
                         if (pk.is_body && pk.body != a.possessed) {
@@ -743,6 +824,8 @@ int main(int argc, char **argv) {
                 }
             }
         }
+
+        hb_stage(frame_no, "events");
 
         int win_w, win_h;
         SDL_GetWindowSize(win, &win_w, &win_h);
@@ -793,7 +876,7 @@ int main(int argc, char **argv) {
             if (a.captured && (a.btn_l || a.btn_r) && !a.possessed) {
                 a.repeat_t -= (float)frame_dt;
                 if (a.repeat_t <= 0) {
-                    Vec3 eye = v3_add(a.pos, v3(0, 1.55f, 0));
+                    Vec3 eye = v3_add(a.pos, v3(0, PLAYER_EYE, 0));
                     Pick pk = pick_target(g, eye,
                                           cam_forward(a.yaw, a.pitch),
                                           14.0f);
@@ -830,6 +913,8 @@ int main(int argc, char **argv) {
             t0 = t2;
         }
 
+        hb_stage(frame_no, "sim");
+
         /* ---- camera ---- */
         Vec3 eye;
         float vyaw = a.yaw, vpitch = a.pitch;
@@ -843,7 +928,7 @@ int main(int argc, char **argv) {
             vyaw = atan2f(d.x, d.z);
             vpitch = asinf(d.y < -1 ? -1 : d.y > 1 ? 1 : d.y);
         } else {
-            eye = v3_add(a.pos, v3(0, 1.55f, 0));
+            eye = v3_add(a.pos, v3(0, PLAYER_EYE, 0));
         }
 
         /* ---- render ---- */
@@ -870,6 +955,8 @@ int main(int argc, char **argv) {
                           pk.center.z + 0.25f + e);
             render_box_lines(&vp, mn, mx2, 1, 1, 1, 0.9f);
         }
+
+        hb_stage(frame_no, "render");
 
         /* ---- 2D UI ---- */
         ui2d_begin(win_w, win_h);
@@ -960,7 +1047,19 @@ int main(int argc, char **argv) {
             if (ui_button(bx, by, bw, bh, "QUIT")) a.quit = 1;
         }
         ui2d_flush();
+        hb_stage(frame_no, "ui");
+        int hb_dark = -1, hb_white = -1;
+        if (g_hb && (frame_no % 30) == 1)
+            hb_probe_ui(draw_w, draw_h, win_w, win_h, &hb_dark, &hb_white);
         SDL_GL_SwapWindow(win);
+        if (g_hb) {
+            fprintf(g_hb,
+                    "frame=%ld stage=swap pos=%.2f,%.2f,%.2f help=%d "
+                    "menu=%d diag=%d cap=%d ui_dark=%d ui_white=%d\n",
+                    frame_no, a.pos.x, a.pos.y, a.pos.z, a.help_open,
+                    a.menu_open, a.diag_open, a.captured, hb_dark, hb_white);
+            fflush(g_hb);
+        }
     }
 
     settings_save(&a);

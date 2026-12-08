@@ -4,13 +4,90 @@ Honest status per the master prompt's section 17 milestones. Updated
 at every push. "Done" means implemented and covered by the automated
 suite or a verified app run — not stubbed, not aspirational.
 
-Last updated: 2026-12-08 (v1.0 shipping build, CI run 47983986924).
+Last updated: 2026-12-08 (v1.1, see Corrections below).
+
+## Corrections — v1.1 (2026-12-08): v1.0 shipped with an invisible UI
+
+**Device verdict that prompted this:** v1.0 launched on the user's
+real Intel Mac and rendered the starter world correctly, but appeared
+completely dead — no HUD, no first-launch help overlay, and no key or
+mouse input did anything. That verdict was correct, and every v1.0
+check had missed the defect class entirely.
+
+**Root cause — the 2D UI pass was not self-contained (two linked GL
+state defects in `src/render/text.c` / `src/render/render.c`):**
+
+1. *Invisible UI.* `render_init()` enables `GL_CULL_FACE` (back-face)
+   for the voxel pass and nothing ever disabled it. The UI vertex
+   shader flips Y to convert window coordinates to NDC, which
+   reverses triangle winding — so with culling on, **every UI
+   triangle was culled as a back face**. The HUD, help overlay and
+   menus drew nothing, on every platform, while the 3D scene (whose
+   winding is correct in view space) drew fine.
+2. *Latent crash in the same draw.* The UI's vertex attrib pointers
+   were set once at init in a VAO that the 3D pass also wrote attrib
+   pointers into, so the UI draw read foreign buffers — including the
+   selection-box VBO that `render_box_lines` created and deleted
+   every frame — using the UI's vertex count. Under Mesa this
+   segfaulted inside the GL driver ~2 s into unpaused play (ASan:
+   `ui2d_flush` → `glDrawArrays` → gallium, READ at 0xC). The Mac's
+   driver tolerated the bad reads, which is why the Mac showed a
+   live scene with no UI instead of crashing.
+
+**Why it looked like dead input:** the game starts *paused* behind
+the first-launch help overlay (`help_open = 1`). With the overlay
+invisible, WASD did nothing (simulation paused), clicks did nothing
+(pointer capture and editing are blocked while help is open), and
+mouse-look did nothing (never captured) — with no on-screen text to
+explain any of it. The input handlers themselves were never broken:
+driving the v1.0 code with real X11 input headlessly, Esc, H, W and
+click all behaved exactly as written. Only the UI assertions failed.
+
+**Why every prior check missed it:** the automated suite is headless
+core tests (no window ever opens); the shipped binary was only run
+with `--selftest`, which returns before `SDL_Init`; and the one
+graphical check (Xvfb launch + framebuffer readback, "45%
+non-background pixels") asserted only that the 3D scene rendered —
+the UI contributes almost nothing to that metric, and no check ever
+probed for UI pixels or injected a single input event. **The
+interactive frame loop was never exercised anywhere.** CI green was
+real, and it was about a program nobody had ever actually played.
+
+**The fix (no loop stage skipped, no workaround):** `ui2d_flush` now
+disables/restores cull state for its own pass and re-specifies its
+attrib pointers against the UI VBO on every flush; the scene pass
+owns a dedicated VAO (`g_scene_vao`); the selection-box line VBO is
+persistent instead of created/deleted per frame; `ui2d_init` leaves
+no VAO bound. Each draw pass now depends only on state it sets
+itself.
+
+**The new gate (permanent):** `tools/smoke_driver.c` runs the real
+app under Xvfb, drives it with synthetic OS-level X11 input (XTest —
+the same path a real keyboard takes; `SDL_PushEvent` was verified
+insufficient because it does not feed `SDL_GetKeyboardState`), and
+asserts on the app's heartbeat (`VXS_HEARTBEAT_FILE`: per-stage
+markers plus per-frame state and a framebuffer probe of the HUD
+area): frames advance past 120, HUD/help pixels are present at
+launch, Esc dismisses help, holding W moves the player, H reopens
+help, a click captures the pointer. It runs in CI as the `smoke`
+job on every push. **Before the fix it failed exactly where the
+device did** (`ui_dark=0 ui_white=0`, then the app segfaulted at
+frame 155); **after the fix all 7 assertions pass**, the core suite
+is still 86/86, and the ASan build survives the input sequence that
+previously crashed it.
+
+**Player size (user request, same release):** the player is ~15%
+smaller — collision height 1.70 → 1.45 m, half-width 0.32 → 0.27 m,
+eye height 1.55 → 1.32 m. Against the 0.5 m voxel grid the player is
+just under 3 voxels tall, still sees over a 2-voxel (1.0 m) ledge,
+and the unchanged jump still clears ~1.5 m. The smoke test's
+movement assertions run at the new eye height.
 
 ## Milestones (prompt section 17)
 
 | # | Milestone | Status | Evidence / notes |
 |---|---|---|---|
-| 1 | Foundation | DONE | C11 core + SDL2/OpenGL app; modes, camera, save/load, starter world; app verified running on a Linux GL stack (Xvfb/Mesa, framebuffer readback: scene renders); macOS x86-64 build via CI |
+| 1 | Foundation | DONE | C11 core + SDL2/OpenGL app; modes, camera, save/load, starter world; macOS x86-64 build via CI. NOTE: v1.0's "app verified running (Xvfb readback)" evidence covered only the 3D scene — see the v1.1 Corrections above; interactive-loop verification is now the CI `smoke` gate |
 | 2 | Materials | DONE | 166 materials in data: all 118 elements (real density/melt/boil anchors; exotic mechanicals are class estimates, flagged in the data file header) + 48 compounds; inspector shows real properties |
 | 3 | Construction | DONE | Place/remove/paint, undo/redo, copy/paste, blueprints, assemble-to-body; covered by tests |
 | 4 | Destruction | DONE | Stress-based damage differing per material, brittle neighbour-shatter, body fracture/split, severed-structure collapse, debris, damage persists through save/load; covered by tests |

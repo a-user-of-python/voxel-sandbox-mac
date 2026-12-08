@@ -73,6 +73,26 @@ ctest --test-dir build                  # acceptance/unit suite
 The application binary also accepts `--selftest`, which runs the full
 acceptance suite in-process and exits non-zero on any failure.
 
+On Linux there is also an *interactive* smoke test, which is the
+gate that covers what `--selftest` cannot: it launches the real app
+under Xvfb, drives it with synthetic OS-level input (XTest), and
+asserts on the app's heartbeat file that frames advance, the HUD and
+help overlay are actually visible, keys dismiss/reopen help, W moves
+the player, and a click captures the mouse. It runs in CI on every
+push (the `smoke` job in `.github/workflows/build.yml`):
+
+```
+cmake --build build -j   # also builds tools/smoke_driver.c
+xvfb-run -a -s "-screen 0 1280x800x24" ./build/smoke_driver \
+  --app ./build/VoxelSandbox --data "$PWD/data" \
+  --heartbeat /tmp/smoke-heartbeat.log
+```
+
+Setting `VXS_HEARTBEAT_FILE=<path>` for a normal run makes the app
+write per-stage frame markers and per-frame state (player position,
+UI state, HUD pixel probe) to that file — useful for diagnosing a
+stall, which will leave the dying frame's stage as the last line.
+
 ## Architecture
 
 - `src/core` — game state, math, diagnostics. `src/materials` — the

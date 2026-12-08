@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(VoxelSandbox VERSION 1.0.0 LANGUAGES C)
+project(VoxelSandbox VERSION 1.1.0 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -77,6 +77,18 @@ if(VXS_BUILD_APP)
   target_link_libraries(VoxelSandbox PRIVATE vxs_core ${VXS_SDL_TARGET} OpenGL::GL)
   target_include_directories(VoxelSandbox PRIVATE src)
   target_compile_definitions(VoxelSandbox PRIVATE VXS_EMBED_TESTS)
+endif()
+
+# ---- interactive smoke driver (X11/XTest; Linux CI gate) -------------------
+# Drives the real app with synthetic OS-level input and asserts on the
+# app's heartbeat. Not part of the macOS deliverable; see
+# tools/smoke_driver.c and the "smoke" job in .github/workflows/build.yml.
+if(NOT APPLE AND VXS_BUILD_APP)
+  find_package(X11 QUIET)
+  if(X11_FOUND AND TARGET X11::Xtst)
+    add_executable(smoke_driver tools/smoke_driver.c)
+    target_link_libraries(smoke_driver PRIVATE X11::X11 X11::Xtst m)
+  endif()
 endif()
 
 # ---- tests -------------------------------------------------------------------

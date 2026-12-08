@@ -62,6 +62,10 @@ static const char *PTS_FS =
     "void main(){ frag = vCol; }\n";
 
 static GLuint g_prog, g_pts_prog;
+/* The scene pass owns this VAO and binds it for every scene draw, so
+ * its attrib pointers are never written into (or read from) another
+ * pass's VAO — the shared-state mixup behind the v1.0 UI defect. */
+static GLuint g_scene_vao;
 static GLint g_u_vp, g_u_fog, g_u_density, g_pts_u_vp;
 
 static GLuint compile(GLenum type, const char *src) {
@@ -100,6 +104,7 @@ int render_init(void) {
     g_u_fog = glGetUniformLocation(g_prog, "uFogColor");
     g_u_density = glGetUniformLocation(g_prog, "uFogDensity");
     g_pts_u_vp = glGetUniformLocation(g_pts_prog, "uVP");
+    glGenVertexArrays(1, &g_scene_vao);
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_CULL_FACE);
     glCullFace(GL_BACK);
@@ -109,6 +114,7 @@ int render_init(void) {
 void render_shutdown(void) {
     if (g_prog) glDeleteProgram(g_prog);
     if (g_pts_prog) glDeleteProgram(g_pts_prog);
+    if (g_scene_vao) glDeleteVertexArrays(1, &g_scene_vao);
 }
 
 /* ------------------------------------------------------------------ */
@@ -418,6 +424,7 @@ static void collect_fn(Chunk *ch, void *ud) {
 }
 
 void render_scene(Game *g, const Mat4 *vp, Vec3 cam_pos, int radius_chunks) {
+    glBindVertexArray(g_scene_vao);
     glUseProgram(g_prog);
     glUniformMatrix4fv(g_u_vp, 1, GL_FALSE, vp->m);
     glUniform3f(g_u_fog, 0.62f, 0.74f, 0.88f);
@@ -514,8 +521,11 @@ void render_box_lines(const Mat4 *vp, Vec3 mn, Vec3 mx,
             lv[i * 2 + k] = (Vert){ p.x, p.y, p.z, r, g, b, a };
         }
     }
-    GLuint vbo;
-    glGenBuffers(1, &vbo);
+    /* persistent VBO (v1.0 created and deleted one per call, leaving
+     * the bound VAO referencing a deleted buffer object) */
+    static GLuint vbo;
+    if (!vbo) glGenBuffers(1, &vbo);
+    glBindVertexArray(g_scene_vao);
     glUseProgram(g_prog);
     glUniformMatrix4fv(g_u_vp, 1, GL_FALSE, vp->m);
     glUniform1f(g_u_density, 0.0f);
@@ -529,6 +539,5 @@ void render_box_lines(const Mat4 *vp, Vec3 mn, Vec3 mx,
     glDisable(GL_DEPTH_TEST);
     glDrawArrays(GL_LINES, 0, 24);
     glEnable(GL_DEPTH_TEST);
-    glDeleteBuffers(1, &vbo);
     glUniform1f(g_u_density, 0.0038f);
 }

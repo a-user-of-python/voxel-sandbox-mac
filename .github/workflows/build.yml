@@ -6,6 +6,42 @@ on:
   workflow_dispatch:
 
 jobs:
+  # Interactive gate: runs the REAL app loop (same src/platform/main.c)
+  # under Xvfb and drives it with synthetic OS-level input (XTest),
+  # asserting on the app's heartbeat: frames advance, the HUD/help are
+  # actually visible, Esc/H/click behave, W moves the player. This is
+  # the gate whose absence let v1.0 ship with an invisible UI and
+  # apparently dead input — headless self-tests never opened a window.
+  smoke:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsdl2-dev libgl1-mesa-dev \
+            libx11-dev libxtst-dev xvfb
+
+      - name: Build the app and the smoke driver
+        run: |
+          cmake -S . -B build-linux -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-linux -j 4
+          ls -la build-linux/VoxelSandbox build-linux/smoke_driver
+
+      - name: Run the acceptance suite (headless core tests)
+        run: |
+          cd build-linux && ctest --output-on-failure
+
+      - name: Interactive smoke test (real loop, synthetic input)
+        run: |
+          xvfb-run -a -s "-screen 0 1280x800x24" \
+            ./build-linux/smoke_driver \
+            --app ./build-linux/VoxelSandbox \
+            --data "$PWD/data" \
+            --heartbeat /tmp/smoke-heartbeat.log
+
   build:
     runs-on: macos-26
     steps:

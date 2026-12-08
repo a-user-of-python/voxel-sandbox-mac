@@ -4,7 +4,7 @@ Honest status per the master prompt's section 17 milestones. Updated
 at every push. "Done" means implemented and covered by the automated
 suite or a verified app run — not stubbed, not aspirational.
 
-Last updated: 2026-12-07 (initial push).
+Last updated: 2026-12-08 (v1.0 shipping build, CI run 47983986924).
 
 ## Milestones (prompt section 17)
 
@@ -39,6 +39,17 @@ with bodies; sensor output not surfaced in UI; no audio.
 ## Build/CI status
 
 - Local (Linux sandbox): core suite 86/86; full app links; app runs
-  headless under Xvfb and renders the starter scene.
-- CI (macOS): see the repository's Actions tab; this file is updated
-  when the shipping build changes.
+  headless under Xvfb and renders the starter scene (framebuffer
+  readback: 45% non-background pixels).
+- CI (macOS, run 47983986924 on the shipping commit): ALL GREEN.
+  Native test suite passes; SDL2 2.30.9 built for x86_64 (cached);
+  `Voxel Sandbox.app` built for x86_64 and verified with file/lipo
+  ("Mach-O 64-bit executable x86_64"); Rosetta 2 was present on the
+  runner, so the x86_64 test binary was executed (86 checks,
+  0 failures) and the shipped app binary itself ran `--selftest`
+  under Rosetta (all PASS). Deliverable: `VoxelSandbox-x86_64.zip`
+  build artifact (766,749 B), containing the .app with its data
+  files in Contents/Resources/data.
+- Note: the first two CI runs were cancelled at scheduling because
+  the workflow targeted the retired macos-14 runner label; the
+  workflow now uses macos-26.

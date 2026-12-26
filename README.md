@@ -140,7 +140,5 @@ every simplification and what is not implemented.
 
 ## License
 
-The game's own code and data are all rights reserved: you may view
-the source, but you may not use, copy or redistribute it without
-written permission. Third-party dependencies keep their own licenses
+The game's own code and data are MIT-licensed (see `LICENSE`). Third-party dependencies keep their own licenses
 (see `docs/DEPENDENCIES.md`); SDL2 is zlib-licensed.

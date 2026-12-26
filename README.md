@@ -140,5 +140,5 @@ every simplification and what is not implemented.
 
 ## License
 
-The game's own code and data are MIT-licensed (see `LICENSE`). Third-party dependencies keep their own licenses
+The game's own code and data are Apache-2.0-licensed (see `LICENSE`). Third-party dependencies keep their own licenses
 (see `docs/DEPENDENCIES.md`); SDL2 is zlib-licensed.
